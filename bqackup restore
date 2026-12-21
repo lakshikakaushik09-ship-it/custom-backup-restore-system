@@ -1,0 +1,135 @@
+# Project 3 — Custom Backup and Restore System using Cron Jobs
+
+**Student:** Lakshika Kaushik
+**Group:** TBD
+**Course:** L&T EduTech Linux Administration, Module-10: Shell Scripting
+**Activity:** 2. Shell Scripting – Part 2
+**Due:** 14 December 2026, 11:59 PM
+
+## What this project does
+
+Computers lose files. A disk fails, a file is deleted by mistake, or an update goes wrong. This project is a small set of shell scripts that copy important files to a safe place on a fixed timetable, so they can be brought back afterwards.
+
+It has three scripts:
+
+| Script | Job |
+|---|---|
+| `backup.sh` | Makes full and incremental backups, compresses them, checks them, writes a log and a report |
+| `restore.sh` | Checks a backup first, then brings the files back |
+| `install_cron.sh` | Writes the cron timetable that runs the backups automatically |
+
+## How the pieces fit together
+
+1. You tell `backup.sh` which folder to protect and where to keep the copies.
+2. A **full** backup copies everything. An **incremental** backup copies only what changed since the last backup, so it is quick and small.
+3. Every backup is compressed (gzip or bzip2) and gets a SHA-256 list — a fingerprint for every file inside it.
+4. Before a backup counts as done, the script opens it again and checks the fingerprints. A backup that fails this check is not trusted.
+5. `restore.sh` does the same check before it extracts anything. If the backup is damaged, it stops and writes nothing.
+6. Cron runs the scripts at fixed times, so backups happen even if nobody is at the keyboard.
+
+## How the statement is covered
+
+| What the statement asked for | Where it is in this project |
+|---|---|
+| Full and incremental backups | `backup.sh --full` and `--incremental` (tar with a snapshot file; rsync method also available) |
+| Compression | `--compress gzip` or `bzip2` (or `none`) |
+| Store backups securely | Backups go to a separate destination folder, with a SHA-256 manifest per backup |
+| Automate scheduling with cron | `install_cron.sh` — daily, weekly and monthly jobs (see the timetable below) |
+| Restore script | `restore.sh` — list, verify, then restore to a safe folder |
+| Validate integrity before restoring | `tar -t` plus SHA-256 check, before any extraction |
+| Logging | Every run writes to a log file and to syslog with `logger` |
+| Email notifications | `--email` — tried, and logged as skipped when no mail program is present |
+
+## Cron timetable
+
+| When | What runs |
+|---|---|
+| 02:00 every day | Incremental backup |
+| 03:00 every Sunday | Full backup |
+| 04:00 on the 1st of the month | Full backup |
+| 04:30 every Sunday | Prune — delete backups older than 30 days |
+
+Show the timetable without installing anything:
+
+```bash
+./install_cron.sh --show
+./install_cron.sh --dry-run
+```
+
+Install it (on the Ubuntu virtual machine — it backs up your current crontab first):
+
+```bash
+./install_cron.sh --install
+```
+
+Remove only this project's entries again:
+
+```bash
+./install_cron.sh --uninstall
+```
+
+## How to run it
+
+```bash
+# See the menu
+./backup.sh
+
+# A full backup, then an incremental one
+./backup.sh --full --source ~/Documents --dest ~/backups
+./backup.sh --incremental --source ~/Documents --dest ~/backups
+
+# A full backup with bzip2 instead of gzip
+./backup.sh --full --source ~/Documents --dest ~/backups --compress bzip2
+
+# List what is stored, and check one backup
+./backup.sh --list --dest ~/backups
+./backup.sh --verify ~/backups/backup-full-20261205-071532.tar.bz2
+
+# Write a report of the backups
+./backup.sh --report --dest ~/backups
+
+# Restore — first list, then check, then restore to a safe folder
+./restore.sh --list --dest ~/backups
+./restore.sh --verify ~/backups/backup-full-20261205-071532.tar.bz2
+./restore.sh --backup ~/backups/backup-full-20261205-071532.tar.bz2 --target ./restored-files
+
+# A dry run changes nothing
+./backup.sh --full --source ~/Documents --dest ~/backups --dry-run
+```
+
+The backup and restore scripts also take their settings from environment variables: `BACKUP_SOURCE`, `BACKUP_DEST`, `BACKUP_COMPRESS`, `BACKUP_METHOD`, `BACKUP_RETAIN_DAYS`, `BACKUP_EMAIL`, `BACKUP_LOG_DIR`.
+
+## Trying a data loss safely
+
+Do this in a throwaway folder, never on real files:
+
+```bash
+mkdir -p /tmp/lakshika-backup-demo/source
+# put a few test files in it, then back them up
+./backup.sh --full --source /tmp/lakshika-backup-demo/source --dest /tmp/lakshika-backup-demo/backups
+# "lose" the files
+rm -rf /tmp/lakshika-backup-demo/source
+# bring them back to a fresh folder
+./restore.sh --backup /tmp/lakshika-backup-demo/backups/backup-full-*.tar.gz --target /tmp/lakshika-backup-demo/restored
+# check the restored files match the originals
+sha256sum /tmp/lakshika-backup-demo/restored/source/*
+```
+
+That is exactly the test run in `TEST_EVIDENCE.md` — all five files came back with identical SHA-256 fingerprints.
+
+## Troubleshooting
+
+| Problem | What it usually means |
+|---|---|
+| `source == destination is rejected` | The backup folder is inside the folder being backed up — pick a destination outside the source |
+| `bad compression is rejected` | Only `gzip`, `bzip2` or `none` are accepted |
+| `Archive is unreadable/corrupt` | The backup file is damaged — restore stops on purpose; use another backup |
+| `No e-mail address configured — notification skipped` | No `--email` was given, or no mail program is installed — the backup itself still works |
+| `--install refuses cleanly without crontab` | The `cron` package is not installed on this machine — install it with `sudo apt install cron` on the Ubuntu VM first |
+
+## Honest limits
+
+- Real email delivery was not tested — no mail program exists on the test machine, so only the "attempt and skip" path was checked.
+- The cron jobs were generated and checked, but not installed against a live crontab here (no `crontab` on this machine).
+- Only a local backup destination was tested. A remote destination was not tried.
+- No backup was left running unattended for a week — only the timetable and one manual run of each job were checked.
